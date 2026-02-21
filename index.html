@@ -1,0 +1,1687 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Taxonomy Explorer V2 - A/B/C Trees</title>
+<style>
+  :root {
+    --bg: #0b0f19;
+    --panel: #121a2a;
+    --text: #e6edf3;
+    --muted: #9aa4b2;
+    --accent: #7dd3fc;
+    --warn: #fbbf24;
+    --danger: #fb7185;
+    --success: #34d399;
+    --tree-a: #7dd3fc;
+    --tree-b: #c084fc;
+    --tree-c: #34d399;
+    --line: rgba(255,255,255,0.10);
+    --diff-deleted: #ef4444;
+    --diff-merged: #f97316;
+    --diff-en: #eab308;
+    --diff-cn: #a855f7;
+    --diff-structural: #38bdf8;
+    --diff-added: #22c55e;
+  }
+  body {
+    margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Noto Sans CJK JP", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text);
+    height:100vh; overflow:hidden;
+  }
+  .app {
+    display:grid;
+    grid-template-columns: 380px 1fr;
+    height:100vh;
+  }
+  .panel {
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+    padding:16px;
+    overflow:auto;
+  }
+  .panel h1 { font-size:18px; margin:0 0 8px 0; }
+  .panel .meta { color: var(--muted); font-size:12px; line-height:1.5; margin-bottom:12px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  input[type="text"] {
+    width:100%; padding:10px 12px; border-radius:10px;
+    border: 1px solid var(--line); background: rgba(255,255,255,0.03); color: var(--text);
+    outline:none;
+  }
+  select {
+    padding:10px 12px; border-radius:10px;
+    border: 1px solid var(--line); background: rgba(255,255,255,0.06); color: var(--text);
+    outline:none; cursor:pointer; min-width:140px; flex:1;
+  }
+  select:hover { border-color: rgba(255,255,255,0.25); }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0 14px 0; }
+  button {
+    padding:8px 10px; border-radius:10px; border:1px solid var(--line);
+    background: rgba(255,255,255,0.04); color: var(--text); cursor:pointer;
+  }
+  button:hover { border-color: rgba(255,255,255,0.25); }
+  .kpi {
+    display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-top:8px;
+  }
+  .card {
+    border:1px solid var(--line); border-radius:12px; padding:10px;
+    background: rgba(255,255,255,0.03);
+  }
+  .card .v { font-size:18px; font-weight:700; }
+  .card .k { font-size:12px; color: var(--muted); margin-top:2px; }
+  .section { margin-top:14px; }
+  .section h2 { font-size:13px; margin:0 0 8px 0; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+  .list { font-size:12px; line-height:1.6; color: var(--muted); }
+  .pill {
+    display:inline-block; padding:2px 8px; border:1px solid var(--line); border-radius:999px;
+    margin: 2px 6px 2px 0; color: var(--muted);
+  }
+  .pill.tree-a { border-color: var(--tree-a); color: var(--tree-a); }
+  .pill.tree-b { border-color: var(--tree-b); color: var(--tree-b); }
+  .pill.tree-c { border-color: var(--tree-c); color: var(--tree-c); }
+  .warn { color: var(--warn); }
+  .danger { color: var(--danger); }
+  .success { color: var(--success); }
+  .canvas {
+    position:relative;
+  }
+  #viz {
+    width:100%; height:100vh;
+  }
+  .tooltip {
+    position:absolute;
+    pointer-events:none;
+    background: rgba(18,26,42,0.95);
+    border: 1px solid var(--line);
+    border-radius:12px;
+    padding:10px 12px;
+    max-width:520px;
+    font-size:12px;
+    color: var(--text);
+    display:none;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.35);
+    z-index: 100;
+  }
+  .tooltip .t { font-weight:700; margin-bottom:6px; }
+  .tooltip .m { color: var(--muted); white-space:pre-wrap; }
+  .tooltip .diff-info { margin-top:6px; padding-top:6px; border-top: 1px solid var(--line); }
+  .tooltip .diff-tag {
+    display:inline-block; padding:1px 6px; border-radius:4px; font-size:11px;
+    font-weight:600; margin-right:4px;
+  }
+  .tooltip .diff-tag.deleted { background: rgba(239,68,68,0.2); color: var(--diff-deleted); }
+  .tooltip .diff-tag.merged { background: rgba(249,115,22,0.2); color: var(--diff-merged); }
+  .tooltip .diff-tag.renamed-en { background: rgba(234,179,8,0.2); color: var(--diff-en); }
+  .tooltip .diff-tag.renamed-cn { background: rgba(168,85,247,0.2); color: var(--diff-cn); }
+  .tooltip .diff-tag.structural { background: rgba(56,189,248,0.2); color: var(--diff-structural); }
+  .tooltip .diff-tag.added { background: rgba(34,197,94,0.2); color: var(--diff-added); }
+  .tooltip .diff-tag.merge-target { background: rgba(249,115,22,0.2); color: var(--diff-merged); }
+  .match-item {
+    padding:8px 10px;
+    border:1px solid var(--line);
+    border-radius:10px;
+    margin-bottom:8px;
+    background: rgba(255,255,255,0.03);
+    cursor:pointer;
+  }
+  .match-item:hover { border-color: rgba(255,255,255,0.25); }
+  .tree-selector,
+  .language-selector {
+    margin: 10px 0;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: rgba(255,255,255,0.02);
+  }
+  .tree-selector label,
+  .language-selector label {
+    font-size: 12px;
+    color: var(--muted);
+    display: block;
+    margin-bottom: 6px;
+  }
+  .lang-toggle {
+    display: flex;
+    gap: 8px;
+  }
+  .lang-btn.active {
+    border-color: rgba(125,211,252,0.6);
+    background: rgba(125,211,252,0.12);
+    color: var(--accent);
+  }
+  .status-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    margin-left: 8px;
+  }
+  .status-badge.all { background: rgba(125,211,252,0.2); color: var(--accent); }
+  .status-badge.tree-a { background: rgba(125,211,252,0.2); color: var(--tree-a); }
+  .status-badge.tree-b { background: rgba(192,132,252,0.2); color: var(--tree-b); }
+  .status-badge.tree-c { background: rgba(52,211,153,0.2); color: var(--tree-c); }
+  .log-panel {
+    margin-top: 10px;
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: rgba(0,0,0,0.2);
+    max-height: 120px;
+    overflow-y: auto;
+    font-size: 11px;
+    font-family: monospace;
+  }
+  .log-item { padding: 2px 0; }
+  .log-item.info { color: var(--accent); }
+  .log-item.warn { color: var(--warn); }
+  .log-item.error { color: var(--danger); }
+  .log-item.success { color: var(--success); }
+  .tree-legend {
+    display: flex;
+    gap: 12px;
+    margin-top: 8px;
+    font-size: 11px;
+  }
+  .tree-legend span {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .tree-legend .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+  .tree-legend .dot.a { background: var(--tree-a); }
+  .tree-legend .dot.b { background: var(--tree-b); }
+  .tree-legend .dot.c { background: var(--tree-c); }
+
+  /* ========== DIFF MODE ========== */
+  .diff-section {
+    margin: 10px 0;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: rgba(255,255,255,0.02);
+  }
+  .diff-section label {
+    font-size: 12px;
+    color: var(--muted);
+    display: block;
+    margin-bottom: 6px;
+  }
+  .diff-toggle-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .diff-switch {
+    position: relative;
+    width: 40px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+  .diff-switch input { opacity: 0; width: 0; height: 0; }
+  .diff-slider {
+    position: absolute;
+    cursor: pointer;
+    inset: 0;
+    background: rgba(255,255,255,0.1);
+    border-radius: 22px;
+    transition: .2s;
+  }
+  .diff-slider:before {
+    content: "";
+    position: absolute;
+    height: 16px;
+    width: 16px;
+    left: 3px;
+    bottom: 3px;
+    background: white;
+    border-radius: 50%;
+    transition: .2s;
+  }
+  .diff-switch input:checked + .diff-slider {
+    background: var(--accent);
+  }
+  .diff-switch input:checked + .diff-slider:before {
+    transform: translateX(18px);
+  }
+  .diff-toggle-label {
+    font-size: 13px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .diff-legend-panel {
+    display: none;
+    margin-top: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: rgba(0,0,0,0.15);
+    font-size: 11px;
+    line-height: 1.8;
+  }
+  .diff-legend-panel.active { display: block; }
+  .diff-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .diff-legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .diff-legend-count {
+    color: var(--muted);
+    margin-left: auto;
+    font-weight: 600;
+  }
+  .diff-stats {
+    display: none;
+    margin-top: 8px;
+  }
+  .diff-stats.active { display: grid; }
+  .diff-filter-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .diff-filter-btn {
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    border: 1px solid var(--line);
+    background: transparent;
+    cursor: pointer;
+    transition: .15s;
+  }
+  .diff-filter-btn:hover { opacity: 0.8; }
+  .diff-filter-btn.active {
+    border-color: currentColor;
+    background: rgba(255,255,255,0.08);
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="panel">
+    <h1>Taxonomy Explorer <span class="status-badge all" id="statusBadge">All Trees</span></h1>
+    <div class="meta" id="metaText"></div>
+
+    <div class="tree-selector">
+      <label id="treeLabel"></label>
+      <div class="row">
+        <select id="treeSelect">
+          <option value="all">All Trees (A+B+C)</option>
+          <option value="A">A: Visual Elements (Global)</option>
+          <option value="B">B: Visual Styles</option>
+          <option value="C">C: Visual Elements (Regional)</option>
+          <option value="C:india">C: India</option>
+        </select>
+      </div>
+      <div class="tree-legend">
+        <span><span class="dot a"></span>A: Global</span>
+        <span><span class="dot b"></span>B: Styles</span>
+        <span><span class="dot c"></span>C: Regional</span>
+      </div>
+    </div>
+
+    <!-- DIFF MODE SECTION -->
+    <div class="diff-section" id="diffSection">
+      <label id="diffLabel">V1 → V2 变更</label>
+      <div class="diff-toggle-row">
+        <label class="diff-switch">
+          <input type="checkbox" id="diffToggle" />
+          <span class="diff-slider"></span>
+        </label>
+        <span class="diff-toggle-label" id="diffToggleLabel" onclick="document.getElementById('diffToggle').click()">显示变更</span>
+      </div>
+      <div class="diff-legend-panel" id="diffLegend">
+        <div class="diff-legend-item">
+          <span class="diff-legend-dot" style="background:var(--diff-deleted);opacity:0.6"></span>
+          <span id="diffLegDeleted">已删除</span>
+          <span class="diff-legend-count" id="diffCountDeleted">-</span>
+        </div>
+        <div class="diff-legend-item">
+          <span class="diff-legend-dot" style="background:var(--diff-merged);opacity:0.6"></span>
+          <span id="diffLegMerged">被合并</span>
+          <span class="diff-legend-count" id="diffCountMerged">-</span>
+        </div>
+        <div class="diff-legend-item">
+          <span class="diff-legend-dot" style="background:var(--diff-en)"></span>
+          <span id="diffLegEN">英文修正</span>
+          <span class="diff-legend-count" id="diffCountEN">-</span>
+        </div>
+        <div class="diff-legend-item">
+          <span class="diff-legend-dot" style="background:var(--diff-cn)"></span>
+          <span id="diffLegCN">中文改名</span>
+          <span class="diff-legend-count" id="diffCountCN">-</span>
+        </div>
+        <div class="diff-legend-item">
+          <span class="diff-legend-dot" style="background:var(--diff-added)"></span>
+          <span id="diffLegAdded">新增</span>
+          <span class="diff-legend-count" id="diffCountAdded">-</span>
+        </div>
+        <div class="diff-filter-btns" id="diffFilterBtns">
+          <button class="diff-filter-btn active" data-filter="all" style="color:var(--text)">全部</button>
+          <button class="diff-filter-btn active" data-filter="deleted" style="color:var(--diff-deleted)">删除</button>
+          <button class="diff-filter-btn active" data-filter="merged" style="color:var(--diff-merged)">合并</button>
+          <button class="diff-filter-btn active" data-filter="renamed_en" style="color:var(--diff-en)">EN</button>
+          <button class="diff-filter-btn active" data-filter="renamed_cn" style="color:var(--diff-cn)">CN</button>
+          <button class="diff-filter-btn active" data-filter="added" style="color:var(--diff-added)">新增</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="language-selector">
+      <label id="langLabel"></label>
+      <div class="lang-toggle">
+        <button id="langZh" class="lang-btn active">中文</button>
+        <button id="langEn" class="lang-btn">English</button>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;">
+      <input id="search" type="text" placeholder="" />
+    </div>
+    <div class="btns">
+      <button id="expandAll"></button>
+      <button id="collapseAll"></button>
+      <button id="resetZoom"></button>
+    </div>
+
+    <div class="kpi">
+      <div class="card"><div class="v" id="k_total"></div><div class="k" id="k_total_label"></div></div>
+      <div class="card"><div class="v" id="k_leaves"></div><div class="k" id="k_leaves_label"></div></div>
+      <div class="card"><div class="v" id="k_depth"></div><div class="k" id="k_depth_label"></div></div>
+      <div class="card"><div class="v" id="k_trees"></div><div class="k" id="k_trees_label"></div></div>
+    </div>
+
+    <div class="section">
+      <h2 id="topListTitle"></h2>
+      <div class="list" id="topList"></div>
+    </div>
+
+    <div class="section">
+      <h2 id="logTitle"></h2>
+      <div class="log-panel" id="logPanel">
+        <div class="log-item info" id="logInit"></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2 id="matchesTitle"></h2>
+      <div class="list" id="matches"></div>
+    </div>
+  </div>
+
+  <div class="canvas">
+    <svg id="viz"></svg>
+    <div class="tooltip" id="tooltip"></div>
+  </div>
+</div>
+
+<!-- Load embedded data -->
+<script src="A_visual_elements_global.js" charset="utf-8"></script>
+<script src="B_visual_styles.js" charset="utf-8"></script>
+<script src="C_visual_elements_regional.js" charset="utf-8"></script>
+<script src="diff_data.js" charset="utf-8"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script>
+// ============================================================
+// UI Text (Chinese and English)
+// ============================================================
+const UI_TEXT = {
+  zh: {
+    meta: "V2 标签树浏览器 — 浏览三棵逻辑标签树：A(全球画面元素)、B(画面风格)、C(区域特定)。<br/>鼠标滚轮缩放，按住拖拽平移。",
+    treeLabel: "选择标签树",
+    langLabel: "语言",
+    langZh: "中文",
+    langEn: "English",
+    searchPlaceholder: "搜索标签名或 path（支持包含匹配）",
+    expandAll: "展开全部",
+    collapseAll: "折叠到二级",
+    resetZoom: "重置视图",
+    kTotal: "总节点",
+    kLeaves: "叶子节点",
+    kDepth: "最大层级",
+    kTrees: "显示树数",
+    topListTitle: "Top-level 分布",
+    logTitle: "加载日志",
+    matchesTitle: "搜索结果",
+    matchesEmpty: "输入关键词后，这里会列出匹配项（最多 50）。",
+    matchesNone: "无匹配。",
+    matchesHint: "匹配 {count} 条（展示前 50 条，可点击定位）",
+    logReady: "[INFO] 准备就绪，等待加载...",
+    statusAll: "全部树",
+    statusA: "A树",
+    statusB: "B树",
+    statusC: "C树",
+    loading: "加载中...",
+    tooltipPath: "路径",
+    tooltipLevel: "层级",
+    tooltipParentPath: "父路径",
+    tooltipDomain: "领域",
+    tooltipTreeId: "树ID",
+    tooltipRegion: "区域",
+    tooltipSourceSheet: "来源表",
+    tooltipSourceRows: "来源行",
+    tooltipNote: "备注",
+    treeBadgeA: "[A]",
+    treeBadgeB: "[B]",
+    treeBadgeC: "[C]",
+    diffLabel: "V1 → V2 变更",
+    diffToggle: "显示变更",
+    diffDeleted: "已删除",
+    diffMerged: "被合并",
+    diffEN: "英文修正",
+    diffCN: "中文改名",
+    diffAdded: "新增",
+    diffAll: "全部",
+    diffDeletedTag: "已删除",
+    diffMergedTag: "被合并",
+    diffMergeTargetTag: "合并目标",
+    diffRenamedEnTag: "英文修正",
+    diffRenamedCnTag: "中文改名",
+    diffStructuralTag: "结构变更",
+    diffAddedTag: "新增节点",
+    diffCountrySummary: "已删除 {count} 个低频国家",
+    diffBranchSummary: "已删除整支分支 ({count} 个节点)",
+  },
+  en: {
+    meta: "V2 Taxonomy Browser — Browse three logical tag trees: A (Global Elements), B (Visual Styles), C (Regional).<br/>Use mouse wheel to zoom, drag to pan.",
+    treeLabel: "Select Tag Tree",
+    langLabel: "Language",
+    langZh: "中文",
+    langEn: "English",
+    searchPlaceholder: "Search tag name or path (substring match)",
+    expandAll: "Expand all",
+    collapseAll: "Collapse to level 2",
+    resetZoom: "Reset view",
+    kTotal: "Total nodes",
+    kLeaves: "Leaf nodes",
+    kDepth: "Max depth",
+    kTrees: "Trees shown",
+    topListTitle: "Top-level distribution",
+    logTitle: "Load log",
+    matchesTitle: "Search results",
+    matchesEmpty: "Type keywords to list matches (up to 50).",
+    matchesNone: "No matches.",
+    matchesHint: "Matched {count} items (showing first 50, click to focus)",
+    logReady: "[INFO] Ready, waiting to load...",
+    statusAll: "All Trees",
+    statusA: "Tree A",
+    statusB: "Tree B",
+    statusC: "Tree C",
+    loading: "Loading...",
+    tooltipPath: "path",
+    tooltipLevel: "level",
+    tooltipParentPath: "parent_path",
+    tooltipDomain: "domain",
+    tooltipTreeId: "tree_id",
+    tooltipRegion: "region",
+    tooltipSourceSheet: "source_sheet",
+    tooltipSourceRows: "source_rows",
+    tooltipNote: "note",
+    treeBadgeA: "[A]",
+    treeBadgeB: "[B]",
+    treeBadgeC: "[C]",
+    diffLabel: "V1 → V2 Changes",
+    diffToggle: "Show changes",
+    diffDeleted: "Deleted",
+    diffMerged: "Merged",
+    diffEN: "EN renamed",
+    diffCN: "CN renamed",
+    diffAdded: "Added",
+    diffAll: "All",
+    diffDeletedTag: "DELETED",
+    diffMergedTag: "MERGED INTO",
+    diffMergeTargetTag: "MERGE TARGET",
+    diffRenamedEnTag: "EN FIX",
+    diffRenamedCnTag: "CN RENAME",
+    diffStructuralTag: "STRUCTURAL",
+    diffAddedTag: "ADDED",
+    diffCountrySummary: "Removed {count} low-frequency countries",
+    diffBranchSummary: "Entire branch deleted ({count} nodes)",
+  }
+};
+
+// ============================================================
+// State
+// ============================================================
+let TREE_A_DATA = null;
+let TREE_B_DATA = null;
+let TREE_C_DATA = null;
+let CURRENT_TREE = null;
+let CURRENT_FILTER = "all";
+let STATS = null;
+let CURRENT_LANG = "zh";
+let DIFF_MODE = false;
+
+// Diff annotations stored here when diff mode is on
+// Maps V2 path → diff info objects
+let DIFF_ANNOTATIONS = {};
+// Ghost nodes to inject: Map of parent_path → [ghost node objects]
+let GHOST_NODES_MAP = {};
+// Diff filter state
+let DIFF_FILTERS = { deleted: true, merged: true, renamed_en: true, renamed_cn: true, added: true };
+
+// ============================================================
+// Logging
+// ============================================================
+const logPanel = document.getElementById("logPanel");
+
+function log(msg, level = "info") {
+  const item = document.createElement("div");
+  item.className = `log-item ${level}`;
+  const prefix = {
+    info: "[INFO]",
+    warn: "[WARN]",
+    error: "[ERROR]",
+    success: "[OK]"
+  }[level] || "[LOG]";
+  item.textContent = `${prefix} ${msg}`;
+  logPanel.appendChild(item);
+  logPanel.scrollTop = logPanel.scrollHeight;
+}
+
+function clearLog() {
+  logPanel.innerHTML = "";
+}
+
+// ============================================================
+// UI Helpers
+// ============================================================
+function getText(key) {
+  const pack = UI_TEXT[CURRENT_LANG] || UI_TEXT.zh;
+  return pack[key] || key;
+}
+
+function setLanguageButtons(lang) {
+  document.getElementById("langZh").classList.toggle("active", lang === "zh");
+  document.getElementById("langEn").classList.toggle("active", lang === "en");
+}
+
+function applyLanguage(lang) {
+  CURRENT_LANG = lang === "en" ? "en" : "zh";
+  const text = UI_TEXT[CURRENT_LANG] || UI_TEXT.zh;
+
+  document.documentElement.lang = CURRENT_LANG;
+  document.getElementById("metaText").innerHTML = text.meta;
+  document.getElementById("treeLabel").textContent = text.treeLabel;
+  document.getElementById("langLabel").textContent = text.langLabel;
+  document.getElementById("langZh").textContent = text.langZh;
+  document.getElementById("langEn").textContent = text.langEn;
+  document.getElementById("search").setAttribute("placeholder", text.searchPlaceholder);
+  document.getElementById("expandAll").textContent = text.expandAll;
+  document.getElementById("collapseAll").textContent = text.collapseAll;
+  document.getElementById("resetZoom").textContent = text.resetZoom;
+  document.getElementById("k_total_label").textContent = text.kTotal;
+  document.getElementById("k_leaves_label").textContent = text.kLeaves;
+  document.getElementById("k_depth_label").textContent = text.kDepth;
+  document.getElementById("k_trees_label").textContent = text.kTrees;
+  document.getElementById("topListTitle").textContent = text.topListTitle;
+  document.getElementById("logTitle").textContent = text.logTitle;
+  document.getElementById("matchesTitle").textContent = text.matchesTitle;
+
+  // Diff labels
+  document.getElementById("diffLabel").textContent = text.diffLabel;
+  document.getElementById("diffToggleLabel").textContent = text.diffToggle;
+  document.getElementById("diffLegDeleted").textContent = text.diffDeleted;
+  document.getElementById("diffLegMerged").textContent = text.diffMerged;
+  document.getElementById("diffLegEN").textContent = text.diffEN;
+  document.getElementById("diffLegCN").textContent = text.diffCN;
+  document.getElementById("diffLegAdded").textContent = text.diffAdded;
+
+  const logInit = document.getElementById("logInit");
+  if (logInit) logInit.textContent = text.logReady;
+
+  const searchInput = document.getElementById("search");
+  if (searchInput && !searchInput.value.trim()) {
+    document.getElementById("matches").textContent = text.matchesEmpty;
+  }
+
+  setLanguageButtons(CURRENT_LANG);
+  updateStatusBadge(CURRENT_FILTER);
+
+  if (CURRENT_TREE) {
+    STATS = STATS || {};
+    STATS.top_counts = computeTopCounts(CURRENT_TREE);
+    renderTopList(STATS.top_counts);
+  }
+
+  if (root) {
+    update(root);
+    if (searchInput) search(searchInput.value.trim());
+  }
+
+  hideTooltip();
+}
+
+function setLoadingUI(msg) {
+  const loadingMsg = msg || getText("loading");
+  document.getElementById('k_total').textContent = "...";
+  document.getElementById('k_leaves').textContent = "...";
+  document.getElementById('k_depth').textContent = "...";
+  document.getElementById('k_trees').textContent = "...";
+  const matchesEl = document.getElementById("matches");
+  if (matchesEl) matchesEl.textContent = loadingMsg;
+  const topEl = document.getElementById("topList");
+  if (topEl) topEl.innerHTML = "";
+}
+
+function updateStatusBadge(filter) {
+  CURRENT_FILTER = filter;
+  const badge = document.getElementById("statusBadge");
+  const statusMap = {
+    "all": { text: getText("statusAll"), class: "all" },
+    "A": { text: getText("statusA"), class: "tree-a" },
+    "B": { text: getText("statusB"), class: "tree-b" },
+    "C": { text: getText("statusC"), class: "tree-c" },
+    "C:india": { text: "C: India", class: "tree-c" }
+  };
+  const status = statusMap[filter] || statusMap["all"];
+  badge.textContent = status.text;
+  badge.className = "status-badge " + status.class;
+}
+
+function getNodeName(node) {
+  if (!node) return "";
+  if (CURRENT_LANG === "en") return node.name_en || node.name || "";
+  return node.name || "";
+}
+
+function getNodePath(node) {
+  if (!node) return "";
+  if (CURRENT_LANG === "en") return node.path_en || node.path || "";
+  return node.path || "";
+}
+
+function getParentPath(node) {
+  if (!node) return "";
+  if (CURRENT_LANG === "en") {
+    if (node.parent_path_en !== undefined && node.parent_path_en !== null) return node.parent_path_en;
+    if (node.path_en) {
+      const parts = node.path_en.split("/");
+      return parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+    }
+    return node.parent_path || "";
+  }
+  return node.parent_path || "";
+}
+
+function getTreeType(node) {
+  if (!node) return "";
+  const treeId = node.tree_id || "";
+  if (treeId.startsWith("A_")) return "A";
+  if (treeId.startsWith("B_")) return "B";
+  if (treeId.startsWith("C_")) return "C";
+  const path = node.path || "";
+  if (path.startsWith("A:")) return "A";
+  if (path.startsWith("B:")) return "B";
+  if (path.startsWith("C:")) return "C";
+  return "";
+}
+
+// ============================================================
+// Data Loading (from embedded scripts)
+// ============================================================
+function deepClone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+function countNodes(node) {
+  let count = 1;
+  if (node.children) {
+    node.children.forEach(ch => count += countNodes(ch));
+  }
+  return count;
+}
+
+function loadTrees() {
+  log("Loading tree data...");
+
+  if (window.TREE_A) {
+    TREE_A_DATA = deepClone(window.TREE_A);
+    TREE_A_DATA._treeType = "A";
+    markTreeType(TREE_A_DATA, "A");
+    log(`A Tree loaded: ${countNodes(TREE_A_DATA)} nodes`, "success");
+  } else {
+    log("TREE_A not found (A_visual_elements_global.js)", "warn");
+  }
+
+  if (window.TREE_B) {
+    TREE_B_DATA = deepClone(window.TREE_B);
+    TREE_B_DATA._treeType = "B";
+    markTreeType(TREE_B_DATA, "B");
+    log(`B Tree loaded: ${countNodes(TREE_B_DATA)} nodes`, "success");
+  } else {
+    log("TREE_B not found (B_visual_styles.js)", "warn");
+  }
+
+  if (window.TREE_C) {
+    TREE_C_DATA = deepClone(window.TREE_C);
+    TREE_C_DATA._treeType = "C";
+    markTreeType(TREE_C_DATA, "C");
+    log(`C Tree loaded: ${countNodes(TREE_C_DATA)} nodes`, "success");
+  } else {
+    log("TREE_C not found (C_visual_elements_regional.js)", "warn");
+  }
+
+  // Load diff data
+  if (window.DIFF_DATA) {
+    log(`Diff data loaded: ${window.DIFF_DATA.summary.total_deleted || 0} changes`, "success");
+    updateDiffLegendCounts();
+  } else {
+    log("DIFF_DATA not found (diff_data.js) - diff mode unavailable", "warn");
+    document.getElementById("diffSection").style.display = "none";
+  }
+}
+
+function markTreeType(node, type) {
+  if (!node) return;
+  node._treeType = type;
+  if (node.children) {
+    node.children.forEach(ch => markTreeType(ch, type));
+  }
+}
+
+function ensureEnglishFields(node, parentPathEn = "") {
+  if (!node) return;
+  const name = (node.name ?? "").toString();
+  if (!node.name_en) node.name_en = name;
+
+  const hasPath = node.path !== undefined && node.path !== null && node.path !== "";
+  const currentPathEn = hasPath
+    ? (parentPathEn ? `${parentPathEn}/${node.name_en}` : node.name_en)
+    : "";
+
+  if (!node.path_en) node.path_en = currentPathEn;
+  if (hasPath) {
+    if (node.parent_path_en === undefined) node.parent_path_en = parentPathEn;
+  } else {
+    node.parent_path_en = null;
+  }
+
+  const children = Array.isArray(node.children) ? node.children : [];
+  children.forEach(child => ensureEnglishFields(child, currentPathEn));
+}
+
+function buildCombinedTree(filter) {
+  const children = [];
+
+  if (filter === "all" || filter === "A") {
+    if (TREE_A_DATA) children.push(deepClone(TREE_A_DATA));
+  }
+  if (filter === "all" || filter === "B") {
+    if (TREE_B_DATA) children.push(deepClone(TREE_B_DATA));
+  }
+  if (filter === "all" || filter === "C") {
+    if (TREE_C_DATA) children.push(deepClone(TREE_C_DATA));
+  }
+  if (filter === "C:india") {
+    if (TREE_C_DATA && TREE_C_DATA.children) {
+      const india = TREE_C_DATA.children.find(c => c.name === "India" || c.name_en === "India");
+      if (india) {
+        const indiaClone = deepClone(india);
+        markTreeType(indiaClone, "C");
+        children.push(indiaClone);
+      }
+    }
+  }
+
+  const root = {
+    name: "root",
+    name_en: "root",
+    level: 0,
+    path: "",
+    parent_path: null,
+    children: children,
+    is_leaf: false
+  };
+
+  return root;
+}
+
+// ============================================================
+// DIFF MODE
+// ============================================================
+
+function updateDiffLegendCounts() {
+  if (!window.DIFF_DATA) return;
+  const s = window.DIFF_DATA.summary;
+  const totalDel = (s.deleted_individual || 0) + (s.deleted_branch_leaves || 0) + (s.deleted_countries || 0);
+  document.getElementById("diffCountDeleted").textContent = totalDel;
+  document.getElementById("diffCountMerged").textContent = s.merged || 0;
+  document.getElementById("diffCountEN").textContent = s.renamed_en || 0;
+  document.getElementById("diffCountCN").textContent = s.renamed_cn || 0;
+  document.getElementById("diffCountAdded").textContent = s.added || 0;
+}
+
+function buildDiffAnnotations() {
+  if (!window.DIFF_DATA) return;
+  const dd = window.DIFF_DATA;
+  DIFF_ANNOTATIONS = {};
+  GHOST_NODES_MAP = {};
+
+  // English renames — annotate V2 nodes
+  (dd.renamed_en || []).forEach(r => {
+    const v2path = r.v2_path || r.v1_path;
+    if (!DIFF_ANNOTATIONS[v2path]) DIFF_ANNOTATIONS[v2path] = {};
+    DIFF_ANNOTATIONS[v2path].renamed_en = { old_en: r.old_en, new_en: r.new_en };
+  });
+
+  // Chinese renames — annotate V2 nodes
+  (dd.renamed_cn || []).forEach(r => {
+    const v2path = r.v2_path || r.v1_path;
+    if (!DIFF_ANNOTATIONS[v2path]) DIFF_ANNOTATIONS[v2path] = {};
+    DIFF_ANNOTATIONS[v2path].renamed_cn = { old_cn: r.old_cn, new_cn: r.new_cn };
+  });
+
+  // Merges — mark targets
+  const mergeTargetMap = {};
+  (dd.merged || []).forEach(m => {
+    // Build V2 path for merge target (may have CN renames applied)
+    let toV2Path = m.to_path;
+    (dd.renamed_cn || []).forEach(r => {
+      if (toV2Path.startsWith(r.v1_path)) {
+        toV2Path = toV2Path.replace(r.v1_path, r.v2_path);
+      }
+    });
+    if (!mergeTargetMap[toV2Path]) mergeTargetMap[toV2Path] = [];
+    mergeTargetMap[toV2Path].push(m.from_name);
+  });
+  for (const [path, sources] of Object.entries(mergeTargetMap)) {
+    if (!DIFF_ANNOTATIONS[path]) DIFF_ANNOTATIONS[path] = {};
+    DIFF_ANNOTATIONS[path].merge_target = sources;
+  }
+
+  // Added nodes
+  (dd.added || []).forEach(a => {
+    if (!DIFF_ANNOTATIONS[a.path]) DIFF_ANNOTATIONS[a.path] = {};
+    DIFF_ANNOTATIONS[a.path].added = true;
+  });
+
+  // Structural
+  (dd.structural || []).forEach(s => {
+    if (!DIFF_ANNOTATIONS[s.v2_path]) DIFF_ANNOTATIONS[s.v2_path] = {};
+    DIFF_ANNOTATIONS[s.v2_path].structural = s;
+  });
+
+  // --- Ghost nodes ---
+  // Individual deletions
+  (dd.deleted || []).forEach(d => {
+    const pp = d.parent_path;
+    if (!GHOST_NODES_MAP[pp]) GHOST_NODES_MAP[pp] = [];
+    GHOST_NODES_MAP[pp].push({
+      name: d.name,
+      name_en: d.name_en,
+      level: d.level,
+      path: d.path,
+      parent_path: d.parent_path,
+      children: [],
+      is_leaf: true,
+      _treeType: "A",
+      _diff: "deleted",
+    });
+  });
+
+  // Merge source ghosts
+  (dd.merged || []).forEach(m => {
+    const parts = m.from_path.split("/");
+    const pp = parts.slice(0, -1).join("/");
+    if (!GHOST_NODES_MAP[pp]) GHOST_NODES_MAP[pp] = [];
+    GHOST_NODES_MAP[pp].push({
+      name: m.from_name,
+      name_en: m.from_name_en || m.from_name,
+      level: parts.length,
+      path: m.from_path,
+      parent_path: pp,
+      children: [],
+      is_leaf: true,
+      _treeType: "A",
+      _diff: "merged",
+      _merge_to: m.to_name,
+      _merge_to_path: m.to_path,
+    });
+  });
+
+  // Branch deletion ghosts — add the branch root as a summary ghost
+  (dd.deleted_branches || []).forEach(b => {
+    const pp = b.parent_path;
+    if (!GHOST_NODES_MAP[pp]) GHOST_NODES_MAP[pp] = [];
+    GHOST_NODES_MAP[pp].push({
+      name: b.name + " (" + b.descendant_count + ")",
+      name_en: (b.name_en || b.name) + " (" + b.descendant_count + ")",
+      level: b.level,
+      path: b.path,
+      parent_path: pp,
+      children: [],
+      is_leaf: true,
+      _treeType: "A",
+      _diff: "deleted_branch",
+      _branch_descendants: b.descendants || [],
+    });
+  });
+
+  // Country deletion ghosts — summary nodes per continent
+  (dd.deleted_countries || []).forEach(c => {
+    // Need to use V2 path for the continent (account for CN rename of 全球地点→热门目的地)
+    let continentPath = c.continent_path;
+    (dd.renamed_cn || []).forEach(r => {
+      if (continentPath.includes(r.v1_path.split("/").pop())) {
+        continentPath = continentPath.replace(r.old_cn, r.new_cn);
+      }
+    });
+    if (!GHOST_NODES_MAP[continentPath]) GHOST_NODES_MAP[continentPath] = [];
+    const countryNames = c.countries.map(x => x.name).join(", ");
+    const countryNamesEn = c.countries.map(x => x.name_en || x.name).join(", ");
+    GHOST_NODES_MAP[continentPath].push({
+      name: getText("diffCountrySummary").replace("{count}", c.count),
+      name_en: UI_TEXT.en.diffCountrySummary.replace("{count}", c.count),
+      level: 4,
+      path: continentPath + "/_deleted_countries",
+      parent_path: continentPath,
+      children: [],
+      is_leaf: true,
+      _treeType: "A",
+      _diff: "deleted_country_summary",
+      _country_names: countryNames,
+      _country_names_en: countryNamesEn,
+      _country_count: c.count,
+    });
+  });
+}
+
+function injectGhostNodes(treeNode) {
+  if (!treeNode) return;
+  const path = treeNode.path || "";
+
+  // Inject ghost children if any
+  const ghosts = GHOST_NODES_MAP[path];
+  if (ghosts && ghosts.length > 0) {
+    if (!treeNode.children) treeNode.children = [];
+    // Check diff filter before injecting
+    ghosts.forEach(g => {
+      const diffType = g._diff;
+      let shouldShow = true;
+      if (diffType === "deleted" || diffType === "deleted_branch" || diffType === "deleted_country_summary") {
+        shouldShow = DIFF_FILTERS.deleted;
+      } else if (diffType === "merged") {
+        shouldShow = DIFF_FILTERS.merged;
+      }
+      if (shouldShow) {
+        treeNode.children.push(Object.assign({}, g));
+      }
+    });
+  }
+
+  // Annotate existing nodes
+  if (path && DIFF_ANNOTATIONS[path]) {
+    treeNode._diff_info = DIFF_ANNOTATIONS[path];
+    // Check filters
+    const info = DIFF_ANNOTATIONS[path];
+    if (info.renamed_en && !DIFF_FILTERS.renamed_en) delete treeNode._diff_info.renamed_en;
+    if (info.renamed_cn && !DIFF_FILTERS.renamed_cn) delete treeNode._diff_info.renamed_cn;
+    if (info.added && !DIFF_FILTERS.added) delete treeNode._diff_info.added;
+    if (info.merge_target && !DIFF_FILTERS.merged) delete treeNode._diff_info.merge_target;
+  }
+
+  // Recurse into children
+  if (treeNode.children) {
+    treeNode.children.forEach(child => injectGhostNodes(child));
+  }
+}
+
+function removeDiffAnnotations(treeNode) {
+  if (!treeNode) return;
+  delete treeNode._diff_info;
+  delete treeNode._diff;
+  if (treeNode.children) {
+    // Remove ghost nodes (those with _diff property)
+    treeNode.children = treeNode.children.filter(c => !c._diff);
+    treeNode.children.forEach(child => removeDiffAnnotations(child));
+  }
+}
+
+function toggleDiffMode(enabled) {
+  DIFF_MODE = enabled;
+  document.getElementById("diffLegend").classList.toggle("active", enabled);
+
+  // Rebuild tree
+  loadAndRender(CURRENT_FILTER);
+}
+
+// ============================================================
+// Stats
+// ============================================================
+function computeTopCounts(taxonomy) {
+  const top_counts = {};
+
+  function walk(node) {
+    if (!node) return;
+    if (node.level === 0 && node.children) {
+      node.children.forEach(child => {
+        const name = getNodeName(child);
+        const treeType = child._treeType || "";
+        const key = treeType ? `${treeType}: ${name}` : name;
+        top_counts[key] = countNodes(child);
+      });
+    }
+  }
+
+  walk(taxonomy);
+  return top_counts;
+}
+
+function computeStats(taxonomy) {
+  let total_nodes = 0;
+  let total_leaves = 0;
+  let max_level = 0;
+  const level_counts = {};
+  const tree_counts = { A: 0, B: 0, C: 0 };
+
+  function walk(node) {
+    if (!node) return;
+    // Skip ghost nodes in count
+    if (node._diff) return;
+    total_nodes += 1;
+
+    if (node._treeType) {
+      tree_counts[node._treeType] = (tree_counts[node._treeType] || 0) + 1;
+    }
+
+    const lvl = Number(node.level ?? 0);
+    if (Number.isFinite(lvl)) {
+      level_counts[lvl] = (level_counts[lvl] || 0) + 1;
+      if (lvl > max_level) max_level = lvl;
+    }
+
+    const children = Array.isArray(node.children) ? node.children : [];
+    const realChildren = children.filter(c => !c._diff);
+    if (realChildren.length === 0) total_leaves += 1;
+
+    for (const ch of children) walk(ch);
+  }
+
+  walk(taxonomy);
+
+  const trees_shown = Object.values(tree_counts).filter(v => v > 0).length;
+
+  return {
+    total_nodes,
+    total_leaves,
+    max_level,
+    level_counts,
+    top_counts: computeTopCounts(taxonomy),
+    tree_counts,
+    trees_shown
+  };
+}
+
+function renderTopList(topCounts) {
+  const el = document.getElementById('topList');
+  el.innerHTML = "";
+  Object.entries(topCounts || {}).forEach(([k, v]) => {
+    const span = document.createElement('span');
+    span.className = 'pill';
+    if (k.startsWith("A:")) span.classList.add("tree-a");
+    else if (k.startsWith("B:")) span.classList.add("tree-b");
+    else if (k.startsWith("C:")) span.classList.add("tree-c");
+    span.textContent = `${k}: ${v}`;
+    el.appendChild(span);
+  });
+}
+
+function applyStats(stats) {
+  document.getElementById('k_total').textContent = stats.total_nodes.toLocaleString();
+  document.getElementById('k_leaves').textContent = stats.total_leaves.toLocaleString();
+  document.getElementById('k_depth').textContent = stats.max_level.toString();
+  document.getElementById('k_trees').textContent = stats.trees_shown.toString();
+  renderTopList(stats.top_counts);
+}
+
+// ============================================================
+// D3 Visualization
+// ============================================================
+const svg = d3.select("#viz");
+const tooltip = document.getElementById("tooltip");
+const width = () => document.querySelector(".canvas").clientWidth;
+const height = () => document.querySelector(".canvas").clientHeight;
+
+let g = svg.append("g");
+let zoom = d3.zoom().scaleExtent([0.2, 2.5]).on("zoom", (event) => {
+  g.attr("transform", event.transform);
+});
+svg.call(zoom);
+
+function getNodeColor(node) {
+  // Diff colors override tree colors
+  if (node._diff === "deleted" || node._diff === "deleted_branch" || node._diff === "deleted_country_summary") {
+    return "rgba(239,68,68,0.4)";
+  }
+  if (node._diff === "merged") {
+    return "rgba(249,115,22,0.4)";
+  }
+  const info = node._diff_info || {};
+  if (info.added) return "rgba(34,197,94,0.95)";
+  if (info.renamed_cn) return "rgba(168,85,247,0.95)";
+  if (info.renamed_en && !info.merge_target) return "rgba(234,179,8,0.95)";
+  if (info.merge_target) return "rgba(249,115,22,0.95)";
+
+  const treeType = node._treeType || "";
+  if (treeType === "A") return "rgba(125,211,252,0.95)";
+  if (treeType === "B") return "rgba(192,132,252,0.95)";
+  if (treeType === "C") return "rgba(52,211,153,0.95)";
+  return "rgba(255,255,255,0.8)";
+}
+
+function getNodeStroke(node) {
+  const info = node._diff_info || {};
+  if (info.renamed_en) return { color: "rgba(234,179,8,0.9)", width: 2.5 };
+  if (info.renamed_cn) return { color: "rgba(168,85,247,0.9)", width: 2.5 };
+  if (info.merge_target) return { color: "rgba(249,115,22,0.9)", width: 2.5 };
+  if (info.added) return { color: "rgba(34,197,94,0.9)", width: 2.5 };
+  if (info.structural) return { color: "rgba(56,189,248,0.9)", width: 2.5 };
+  return { color: "rgba(255,255,255,0.35)", width: 1 };
+}
+
+function formatTooltip(d) {
+  const n = d.data || {};
+  const lines = [];
+  lines.push(`${getText("tooltipPath")}: ${getNodePath(n)}`);
+  lines.push(`${getText("tooltipLevel")}: ${n.level ?? ""}`);
+  if (n.parent_path !== undefined || n.parent_path_en !== undefined) {
+    lines.push(`${getText("tooltipParentPath")}: ${getParentPath(n)}`);
+  }
+  if (n.tree_id) lines.push(`${getText("tooltipTreeId")}: ${n.tree_id}`);
+  if (n.region_code) lines.push(`${getText("tooltipRegion")}: ${n.region_code}`);
+  if (n.domain) lines.push(`${getText("tooltipDomain")}: ${n.domain}`);
+  if (n.source_sheet) lines.push(`${getText("tooltipSourceSheet")}: ${n.source_sheet}`);
+  if (n.source_rows) lines.push(`${getText("tooltipSourceRows")}: ${n.source_rows}`);
+  if (n.note) lines.push(`${getText("tooltipNote")}: ${n.note}`);
+  return lines.join("\n");
+}
+
+function formatDiffTooltip(n) {
+  const parts = [];
+
+  // Ghost node diff info
+  if (n._diff === "deleted") {
+    parts.push(`<span class="diff-tag deleted">${getText("diffDeletedTag")}</span> ${n.name} (${n.name_en})`);
+  }
+  if (n._diff === "merged") {
+    parts.push(`<span class="diff-tag merged">${getText("diffMergedTag")}</span> ${n.name} → ${n._merge_to}`);
+  }
+  if (n._diff === "deleted_branch") {
+    const desc = n._branch_descendants || [];
+    const names = desc.map(d => d.name).join(", ");
+    parts.push(`<span class="diff-tag deleted">${getText("diffBranchSummary").replace("{count}", desc.length)}</span>`);
+    if (names) parts.push(`<span style="color:var(--muted)">${names}</span>`);
+  }
+  if (n._diff === "deleted_country_summary") {
+    parts.push(`<span class="diff-tag deleted">${getText("diffDeletedTag")}</span>`);
+    const names = CURRENT_LANG === "en" ? (n._country_names_en || n._country_names) : n._country_names;
+    parts.push(`<span style="color:var(--muted);word-break:break-all;">${names}</span>`);
+  }
+
+  // Annotation info on existing V2 nodes
+  const info = n._diff_info || {};
+  if (info.renamed_en) {
+    parts.push(`<span class="diff-tag renamed-en">${getText("diffRenamedEnTag")}</span> ${info.renamed_en.old_en} → ${info.renamed_en.new_en}`);
+  }
+  if (info.renamed_cn) {
+    parts.push(`<span class="diff-tag renamed-cn">${getText("diffRenamedCnTag")}</span> ${info.renamed_cn.old_cn} → ${info.renamed_cn.new_cn}`);
+  }
+  if (info.merge_target) {
+    parts.push(`<span class="diff-tag merge-target">${getText("diffMergeTargetTag")}</span> ← ${info.merge_target.join(", ")}`);
+  }
+  if (info.added) {
+    parts.push(`<span class="diff-tag added">${getText("diffAddedTag")}</span>`);
+  }
+  if (info.structural) {
+    const desc = CURRENT_LANG === "en" ? info.structural.description_en : info.structural.description_cn;
+    parts.push(`<span class="diff-tag structural">${getText("diffStructuralTag")}</span> ${desc}`);
+  }
+
+  return parts.length > 0 ? `<div class="diff-info">${parts.join("<br/>")}</div>` : "";
+}
+
+function showTooltip(evt, d) {
+  tooltip.style.display = "block";
+  const n = d.data || {};
+  const content = formatTooltip(d).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const diffHtml = DIFF_MODE ? formatDiffTooltip(n) : "";
+  tooltip.innerHTML = `<div class="t">${getNodeName(n) || ""}</div><div class="m">${content}</div>${diffHtml}`;
+  const rect = document.querySelector(".canvas").getBoundingClientRect();
+  const x = evt.clientX - rect.left + 12;
+  const y = evt.clientY - rect.top + 12;
+  tooltip.style.left = x + "px";
+  tooltip.style.top = y + "px";
+}
+
+function hideTooltip() {
+  tooltip.style.display = "none";
+}
+
+let root = null;
+
+const dx = 16;
+const dy = 220;
+
+function collapseToLevel(node, level) {
+  if (!node.children) return;
+  node.children.forEach(ch => collapseToLevel(ch, level));
+  if (node.depth >= level) {
+    node._children = node.children;
+    node.children = null;
+  }
+}
+
+function expandAll(node) {
+  if (node._children) {
+    node.children = node._children;
+    node._children = null;
+  }
+  if (node.children) node.children.forEach(expandAll);
+}
+
+function collapseAll(node) {
+  if (node.children) {
+    node.children.forEach(collapseAll);
+    node._children = node.children;
+    node.children = null;
+  }
+}
+
+function update(source) {
+  const w = width(), h = height();
+  svg.attr("width", w).attr("height", h);
+
+  const tree = d3.tree().nodeSize([dx, dy]);
+  tree(root);
+
+  let x0 = Infinity, x1 = -x0;
+  root.each(d => {
+    if (d.x > x1) x1 = d.x;
+    if (d.x < x0) x0 = d.x;
+  });
+
+  const duration = 250;
+  const nodes = root.descendants();
+  const links = root.links();
+
+  // LINKS
+  const link = g.selectAll("path.link").data(links, d => {
+    const t = d.target.data;
+    return (t._diff ? "_ghost_" : "") + (t.path || t.name);
+  });
+
+  link.join(
+    enter => enter.append("path")
+      .attr("class", "link")
+      .attr("fill", "none")
+      .attr("stroke", d => {
+        const diff = d.target.data._diff;
+        if (diff === "deleted" || diff === "deleted_branch" || diff === "deleted_country_summary") return "rgba(239,68,68,0.15)";
+        if (diff === "merged") return "rgba(249,115,22,0.15)";
+        return "rgba(255,255,255,0.18)";
+      })
+      .attr("stroke-width", 1.2)
+      .attr("stroke-dasharray", d => d.target.data._diff ? "4,3" : "none")
+      .attr("d", d => {
+        const o = {x: source.x0, y: source.y0};
+        return `M${o.y},${o.x}C${(o.y + o.y)/2},${o.x} ${(o.y + o.y)/2},${o.x} ${o.y},${o.x}`;
+      }),
+    update => update,
+    exit => exit.remove()
+  ).transition().duration(duration)
+   .attr("stroke", d => {
+     const diff = d.target.data._diff;
+     if (diff === "deleted" || diff === "deleted_branch" || diff === "deleted_country_summary") return "rgba(239,68,68,0.15)";
+     if (diff === "merged") return "rgba(249,115,22,0.15)";
+     return "rgba(255,255,255,0.18)";
+   })
+   .attr("stroke-dasharray", d => d.target.data._diff ? "4,3" : "none")
+   .attr("d", d => {
+      return `M${d.source.y},${d.source.x}C${d.source.y + 80},${d.source.x} ${d.target.y - 80},${d.target.x} ${d.target.y},${d.target.x}`;
+   });
+
+  // NODES
+  const node = g.selectAll("g.node").data(nodes, d => {
+    const t = d.data;
+    return (t._diff ? "_ghost_" : "") + (t.path || t.name);
+  });
+
+  const nodeEnter = node.enter().append("g")
+    .attr("class","node")
+    .attr("transform", d => `translate(${source.y0},${source.x0})`)
+    .style("cursor","pointer")
+    .style("opacity", d => d.data._diff ? 0.5 : 1)
+    .on("click", (event, d) => {
+      if (d.children) {
+        d._children = d.children;
+        d.children = null;
+      } else {
+        d.children = d._children;
+        d._children = null;
+      }
+      update(d);
+    })
+    .on("mousemove", (event, d) => showTooltip(event, d))
+    .on("mouseout", hideTooltip);
+
+  nodeEnter.append("circle")
+    .attr("r", 5)
+    .attr("fill", d => getNodeColor(d.data))
+    .attr("stroke", d => getNodeStroke(d.data).color)
+    .attr("stroke-width", d => getNodeStroke(d.data).width);
+
+  nodeEnter.append("text")
+    .attr("dy","0.32em")
+    .attr("x", d => d.children || d._children ? -10 : 10)
+    .attr("text-anchor", d => d.children || d._children ? "end" : "start")
+    .attr("fill", d => getNodeColor(d.data))
+    .style("font-size","12px")
+    .style("text-decoration", d => d.data._diff ? "line-through" : "none")
+    .text(d => getNodeName(d.data));
+
+  const nodeUpdate = nodeEnter.merge(node);
+
+  nodeUpdate.transition().duration(duration)
+    .attr("transform", d => `translate(${d.y},${d.x})`)
+    .style("opacity", d => d.data._diff ? 0.5 : 1);
+
+  nodeUpdate.select("circle")
+    .attr("fill", d => getNodeColor(d.data))
+    .attr("stroke", d => getNodeStroke(d.data).color)
+    .attr("stroke-width", d => getNodeStroke(d.data).width);
+
+  nodeUpdate.select("text")
+    .attr("fill", d => getNodeColor(d.data))
+    .style("text-decoration", d => d.data._diff ? "line-through" : "none")
+    .text(d => getNodeName(d.data));
+
+  node.exit().transition().duration(duration)
+    .attr("transform", d => `translate(${source.y},${source.x})`)
+    .remove();
+
+  root.each(d => {
+    d.x0 = d.x;
+    d.y0 = d.y;
+  });
+}
+
+// ============================================================
+// Buttons
+// ============================================================
+document.getElementById("expandAll").addEventListener("click", () => {
+  if (!root) return;
+  expandAll(root);
+  update(root);
+});
+
+document.getElementById("collapseAll").addEventListener("click", () => {
+  if (!root) return;
+  collapseAll(root);
+  collapseToLevel(root, 2);
+  update(root);
+});
+
+document.getElementById("resetZoom").addEventListener("click", () => {
+  if (!root) return;
+  svg.transition().duration(250).call(zoom.transform, d3.zoomIdentity);
+});
+
+document.getElementById("langZh").addEventListener("click", () => {
+  applyLanguage("zh");
+});
+
+document.getElementById("langEn").addEventListener("click", () => {
+  applyLanguage("en");
+});
+
+// Diff toggle
+document.getElementById("diffToggle").addEventListener("change", (e) => {
+  toggleDiffMode(e.target.checked);
+});
+
+// Diff filter buttons
+document.querySelectorAll(".diff-filter-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const filter = btn.dataset.filter;
+    if (filter === "all") {
+      // Toggle all on/off
+      const allActive = Object.values(DIFF_FILTERS).every(v => v);
+      const newState = !allActive;
+      for (const key of Object.keys(DIFF_FILTERS)) DIFF_FILTERS[key] = newState;
+      document.querySelectorAll(".diff-filter-btn").forEach(b => {
+        b.classList.toggle("active", newState);
+      });
+    } else {
+      DIFF_FILTERS[filter] = !DIFF_FILTERS[filter];
+      btn.classList.toggle("active", DIFF_FILTERS[filter]);
+      // Update "all" button state
+      const allActive = Object.values(DIFF_FILTERS).every(v => v);
+      document.querySelector('.diff-filter-btn[data-filter="all"]').classList.toggle("active", allActive);
+    }
+    if (DIFF_MODE) {
+      loadAndRender(CURRENT_FILTER);
+    }
+  });
+});
+
+// ============================================================
+// Search
+// ============================================================
+function ancestors(node) {
+  const a = [];
+  let p = node.parent;
+  while (p) { a.push(p); p = p.parent; }
+  return a;
+}
+
+function expandPathTo(node) {
+  ancestors(node).forEach(a => {
+    if (a._children) {
+      a.children = a._children;
+      a._children = null;
+    }
+  });
+}
+
+function clearHighlights() {
+  g.selectAll("g.node").each(function(d) {
+    const n = d.data;
+    const stroke = getNodeStroke(n);
+    d3.select(this).select("circle").attr("stroke-width", stroke.width).attr("stroke", stroke.color);
+    d3.select(this).select("text").attr("font-weight", 400);
+  });
+}
+
+function focusNode(node) {
+  const w = width(), h = height();
+  const transform = d3.zoomIdentity.translate(w/2 - node.y, h/2 - node.x).scale(1.0);
+  svg.transition().duration(250).call(zoom.transform, transform);
+}
+
+function search(q) {
+  if (!root) return;
+  const matches = [];
+  if (!q) {
+    document.getElementById("matches").textContent = getText("matchesEmpty");
+    clearHighlights();
+    return;
+  }
+  const query = q.toLowerCase();
+
+  function dfs(n) {
+    const nameZh = (n.data.name || "").toLowerCase();
+    const nameEn = (n.data.name_en || "").toLowerCase();
+    const pathZh = (n.data.path || "").toLowerCase();
+    const pathEn = (n.data.path_en || "").toLowerCase();
+    if (nameZh.includes(query) || nameEn.includes(query) || pathZh.includes(query) || pathEn.includes(query)) {
+      matches.push(n);
+    }
+    const kids = (n.children || []).concat(n._children || []);
+    kids.forEach(dfs);
+  }
+  dfs(root);
+
+  matches.slice(0,200).forEach(m => expandPathTo(m));
+  update(root);
+
+  clearHighlights();
+  const keyset = new Set(matches.map(m => {
+    const t = m.data;
+    return (t._diff ? "_ghost_" : "") + (t.path || t.name);
+  }));
+  g.selectAll("g.node").each(function(d) {
+    const t = d.data;
+    const k = (t._diff ? "_ghost_" : "") + (t.path || t.name);
+    if (keyset.has(k)) {
+      d3.select(this).select("circle").attr("stroke", "rgba(251,113,133,0.9)").attr("stroke-width", 2.5);
+      d3.select(this).select("text").attr("font-weight", 700);
+    }
+  });
+
+  const listEl = document.getElementById("matches");
+  listEl.innerHTML = "";
+  const show = matches.slice(0,50);
+  if (matches.length === 0) {
+    listEl.textContent = getText("matchesNone");
+    return;
+  }
+  const hint = document.createElement("div");
+  hint.className = "list";
+  hint.style.marginBottom = "8px";
+  hint.textContent = getText("matchesHint").replace("{count}", matches.length);
+  listEl.appendChild(hint);
+
+  show.forEach(m => {
+    const div = document.createElement("div");
+    div.className = "match-item";
+    const treeType = m.data._treeType || "";
+    const badge = treeType ? ` <span class="success">[${treeType}]</span>` : '';
+    const diffBadge = m.data._diff ? ` <span style="color:var(--diff-deleted);">[${m.data._diff}]</span>` : '';
+    div.innerHTML = `<div style="color:rgba(230,237,243,0.95); font-weight:700;">${getNodeName(m.data) || ""}${badge}${diffBadge}</div>
+                     <div style="color:var(--muted); margin-top:4px;">${getNodePath(m.data) || ""}</div>`;
+    div.addEventListener("click", () => {
+      expandPathTo(m);
+      update(root);
+      focusNode(m);
+    });
+    listEl.appendChild(div);
+  });
+}
+
+let timer = null;
+document.getElementById("search").addEventListener("input", (e) => {
+  if (!root) return;
+  clearTimeout(timer);
+  timer = setTimeout(() => search(e.target.value.trim()), 120);
+});
+
+// ============================================================
+// Tree Selection
+// ============================================================
+function loadAndRender(filter = "all") {
+  setLoadingUI();
+  clearLog();
+
+  try {
+    // Load trees if not loaded
+    if (!TREE_A_DATA && !TREE_B_DATA && !TREE_C_DATA) {
+      loadTrees();
+    }
+
+    // Build combined tree based on filter
+    CURRENT_TREE = buildCombinedTree(filter);
+    ensureEnglishFields(CURRENT_TREE);
+
+    // Mark tree types for children
+    if (CURRENT_TREE.children) {
+      CURRENT_TREE.children.forEach(child => {
+        if (child._treeType) markTreeType(child, child._treeType);
+      });
+    }
+
+    // Apply diff mode if active
+    if (DIFF_MODE && window.DIFF_DATA) {
+      buildDiffAnnotations();
+      // Only inject diff data into A tree
+      if (CURRENT_TREE.children) {
+        CURRENT_TREE.children.forEach(child => {
+          if (child._treeType === "A") {
+            injectGhostNodes(child);
+          }
+        });
+      }
+      log("Diff mode: ghost nodes injected", "info");
+    }
+
+    // Compute stats
+    STATS = computeStats(CURRENT_TREE);
+    applyStats(STATS);
+
+    updateStatusBadge(filter);
+
+    // Render
+    root = d3.hierarchy(CURRENT_TREE);
+    root.x0 = height()/2;
+    root.y0 = 100;
+
+    // Clear existing nodes
+    g.selectAll("*").remove();
+
+    collapseToLevel(root, 2);
+    update(root);
+
+    // Center the view on the root
+    const w = width(), h = height();
+    svg.call(zoom.transform, d3.zoomIdentity.translate(100, h/2));
+
+    log(`Tree rendered: ${STATS.total_nodes} nodes`, "success");
+    if (DIFF_MODE) {
+      const s = window.DIFF_DATA ? window.DIFF_DATA.summary : {};
+      log(`Diff: ${s.total_deleted || 0} deleted, ${s.merged || 0} merged, ${s.renamed_en || 0} EN fixes, ${s.renamed_cn || 0} CN renames`, "info");
+    }
+
+  } catch (err) {
+    log(`Error: ${err.message}`, "error");
+    console.error(err);
+  }
+}
+
+document.getElementById("treeSelect").addEventListener("change", (e) => {
+  loadAndRender(e.target.value);
+});
+
+// ============================================================
+// Bootstrap
+// ============================================================
+window.addEventListener("resize", () => { if (root) update(root); });
+
+// Initial load
+applyLanguage("zh");
+
+console.log("TREE_A loaded:", !!window.TREE_A);
+console.log("TREE_B loaded:", !!window.TREE_B);
+console.log("TREE_C loaded:", !!window.TREE_C);
+console.log("DIFF_DATA loaded:", !!window.DIFF_DATA);
+
+try {
+  loadAndRender("all");
+} catch (err) {
+  console.error("Error during initial load:", err);
+  log("Error: " + err.message, "error");
+}
+</script>
+</body>
+</html>
